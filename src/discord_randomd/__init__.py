@@ -5,6 +5,12 @@ import logging
 import os
 import sys
 
+from discord_randomd.ai import (
+    DEFAULT_SAKURA_AI_BASE_URL,
+    DEFAULT_SAKURA_AI_MODEL,
+    SakuraAIClient,
+    SakuraAIConfig,
+)
 from discord_randomd.bot import RandomBot
 
 
@@ -19,10 +25,23 @@ def _parse_guild_id(raw: str | None) -> int | None:
         ) from exc
 
 
+def _build_ai_client() -> SakuraAIClient | None:
+    ai_token = os.environ.get("SAKURA_AI_TOKEN")
+    if not ai_token:
+        return None
+    config = SakuraAIConfig(
+        token=ai_token,
+        model=os.environ.get("SAKURA_AI_MODEL") or DEFAULT_SAKURA_AI_MODEL,
+        base_url=os.environ.get("SAKURA_AI_BASE_URL") or DEFAULT_SAKURA_AI_BASE_URL,
+        system_prompt=os.environ.get("SAKURA_AI_SYSTEM_PROMPT") or None,
+    )
+    return SakuraAIClient(config)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="discord-randomd",
-        description="Discord Bot providing /dice, /shuffle, and /pick commands.",
+        description="Discord Bot providing /dice, /shuffle, /pick, and /ask commands.",
     )
     parser.add_argument(
         "--guild-id",
@@ -51,5 +70,6 @@ def main(argv: list[str] | None = None) -> None:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
 
-    bot = RandomBot(guild_id=guild_id)
+    ai_client = _build_ai_client()
+    bot = RandomBot(guild_id=guild_id, ai_client=ai_client)
     bot.run(token, log_handler=None)

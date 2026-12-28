@@ -5,6 +5,7 @@ import logging
 import discord
 from discord import app_commands
 
+from discord_randomd.ai import AIError, SakuraAIClient, format_ask_messages
 from discord_randomd.dice import DiceError, roll_dice
 from discord_randomd.items import (
     ItemError,
@@ -85,8 +86,12 @@ class GuildRoleResolver:
         return self._to_resolved(member)
 
 
-def register_commands(tree: app_commands.CommandTree) -> None:
-    """Register /dice, /shuffle, and /pick slash commands on the given CommandTree."""
+def register_commands(
+    tree: app_commands.CommandTree,
+    *,
+    ai_client: SakuraAIClient | None = None,
+) -> None:
+    """Register /dice, /shuffle, /pick, and /ask slash commands on the given CommandTree."""
 
     @tree.command(name="dice", description="ダイスを振ります (例: 1d100, 2d6+3)")
     @app_commands.describe(expression="ダイス記法 (例: 1d100, 2d6+3, d20)")
@@ -173,17 +178,71 @@ def register_commands(tree: app_commands.CommandTree) -> None:
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
+    @tree.command(
+        name="ask",
+        description="さくらの AI Engine に質問します",
+    )
+    @app_commands.describe(
+        prompt="質問内容",
+        model="使用するモデル名 (省略時はデフォルトモデル)",
+    )
+    async def ask_command(
+        interaction: discord.Interaction,
+        prompt: str,
+        model: str | None = None,
+    ) -> None:
+        if ai_client is None:
+            await interaction.response.send_message(
+                "`SAKURA_AI_TOKEN` が設定されていないため、`/ask` コマンドは利用できません。",
+                ephemeral=True,
+            )
+            return
+
+        if not prompt.strip():
+            await interaction.response.send_message(
+                "質問内容を入力してください。",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer(thinking=True)
+        try:
+            used_model, answer = await ai_client.ask(prompt, model=model)
+        except AIError as exc:
+            await interaction.followup.send(
+                str(exc),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return
+
+        for chunk in format_ask_messages(prompt, answer, model=used_model):
+            await interaction.followup.send(
+                chunk,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+
 
 class RandomBot(discord.Client):
-    """Discord bot providing /dice, /shuffle, and /pick slash commands."""
+    """Discord bot providing /dice, /shuffle, /pick, and /ask slash commands."""
 
-    def __init__(self, *, guild_id: int | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        guild_id: int | None = None,
+        ai_client: SakuraAIClient | None = None,
+    ) -> None:
         intents = discord.Intents.default()
         intents.members = True
         super().__init__(intents=intents)
         self.guild_id = guild_id
+        self.ai_client = ai_client
         self.tree = app_commands.CommandTree(self)
-        register_commands(self.tree)
+        register_commands(self.tree, ai_client=ai_client)
+
+    async def close(self) -> None:
+        if self.ai_client is not None:
+            await self.ai_client.close()
+        await super().close()
 
     async def setup_hook(self) -> None:
         if self.guild_id is not None:

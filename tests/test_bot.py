@@ -5,12 +5,14 @@ from unittest.mock import AsyncMock
 
 import discord
 
+from discord_randomd.ai import AIError
 from discord_randomd.bot import RandomBot
 
 
 def _make_interaction(guild: object | None = None) -> SimpleNamespace:
-    response = SimpleNamespace(send_message=AsyncMock())
-    return SimpleNamespace(guild=guild, response=response)
+    response = SimpleNamespace(send_message=AsyncMock(), defer=AsyncMock())
+    followup = SimpleNamespace(send=AsyncMock())
+    return SimpleNamespace(guild=guild, response=response, followup=followup)
 
 
 def _make_guild() -> SimpleNamespace:
@@ -135,3 +137,60 @@ async def test_pick_slash_command_text_and_role() -> None:
     over_interaction = _make_interaction()
     await pick_cmd.callback(over_interaction, "a a b", count=3)
     assert over_interaction.response.send_message.await_args.kwargs["ephemeral"] is True
+
+
+async def test_ask_slash_command_unconfigured() -> None:
+    bot = RandomBot(ai_client=None)
+    ask_cmd = _get_command(bot, "ask")
+
+    interaction = _make_interaction()
+    await ask_cmd.callback(interaction, "こんにちは")
+    interaction.response.send_message.assert_awaited_once()
+    assert "SAKURA_AI_TOKEN" in interaction.response.send_message.await_args.args[0]
+    assert interaction.response.send_message.await_args.kwargs["ephemeral"] is True
+
+
+async def test_ask_slash_command_success_and_error() -> None:
+    fake_ai = SimpleNamespace(
+        ask=AsyncMock(return_value=("gpt-oss-120b", "テスト回答です。")),
+        close=AsyncMock(),
+    )
+    bot = RandomBot(ai_client=fake_ai)  # type: ignore[arg-type]
+    ask_cmd = _get_command(bot, "ask")
+
+    interaction = _make_interaction()
+    await ask_cmd.callback(interaction, "質問です", model="custom-model")
+    interaction.response.defer.assert_awaited_once_with(thinking=True)
+    fake_ai.ask.assert_awaited_once_with("質問です", model="custom-model")
+    interaction.followup.send.assert_awaited_once()
+    msg = interaction.followup.send.await_args.args[0]
+    assert msg == "> 質問です\n\nテスト回答です。\n-# model: gpt-oss-120b"
+    assert (
+        interaction.followup.send.await_args.kwargs["allowed_mentions"].to_dict()
+        == discord.AllowedMentions.none().to_dict()
+    )
+
+    # Long answer splits across multiple followup messages
+    long_ai = SimpleNamespace(
+        ask=AsyncMock(return_value=("gpt-oss-120b", "a" * 2500)),
+        close=AsyncMock(),
+    )
+    long_bot = RandomBot(ai_client=long_ai)  # type: ignore[arg-type]
+    long_cmd = _get_command(long_bot, "ask")
+    long_interaction = _make_interaction()
+    await long_cmd.callback(long_interaction, "長い回答")
+    assert long_interaction.followup.send.await_count >= 2
+    for call in long_interaction.followup.send.await_args_list:
+        assert len(call.args[0]) <= 2000
+
+    # AIError sends error message via followup
+    err_ai = SimpleNamespace(
+        ask=AsyncMock(side_effect=AIError("レート制限に達しました。")),
+        close=AsyncMock(),
+    )
+    err_bot = RandomBot(ai_client=err_ai)  # type: ignore[arg-type]
+    err_cmd = _get_command(err_bot, "ask")
+    err_interaction = _make_interaction()
+    await err_cmd.callback(err_interaction, "失敗する質問")
+    err_interaction.followup.send.assert_awaited_once()
+    assert "レート制限" in err_interaction.followup.send.await_args.args[0]
