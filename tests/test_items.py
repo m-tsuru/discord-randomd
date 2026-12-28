@@ -5,6 +5,7 @@ import random
 import pytest
 
 from discord_randomd.items import (
+    ExpandedItem,
     ItemError,
     ResolvedMember,
     expand_items,
@@ -19,19 +20,29 @@ from discord_randomd.items import (
 class FakeRoleResolver:
     def __init__(
         self,
-        roles: dict[int, tuple[str, list[tuple[int, str, bool]]]],
-        everyone: list[tuple[int, str, bool]] | None = None,
+        roles: dict[int, tuple[str, list[tuple[int, str, str, bool]]]],
+        everyone: list[tuple[int, str, str, bool]] | None = None,
     ) -> None:
         self._roles = roles
         self._everyone = everyone or []
+        self._members: dict[int, ResolvedMember] = {}
+        for _, members in roles.values():
+            for mid, name, mention, _ in members:
+                self._members[mid] = ResolvedMember(
+                    id=mid, display_name=name, mention=mention
+                )
+        for mid, name, mention, _ in self._everyone:
+            self._members[mid] = ResolvedMember(
+                id=mid, display_name=name, mention=mention
+            )
 
     @staticmethod
     def _filter(
-        members: list[tuple[int, str, bool]], include_bots: bool
+        members: list[tuple[int, str, str, bool]], include_bots: bool
     ) -> list[ResolvedMember]:
         return [
-            ResolvedMember(id=mid, display=display)
-            for mid, display, is_bot in members
+            ResolvedMember(id=mid, display_name=name, mention=mention)
+            for mid, name, mention, is_bot in members
             if include_bots or not is_bot
         ]
 
@@ -56,6 +67,9 @@ class FakeRoleResolver:
     ) -> list[ResolvedMember]:
         return self._filter(self._everyone, include_bots)
 
+    async def resolve_member_id(self, user_id: int) -> ResolvedMember | None:
+        return self._members.get(user_id)
+
 
 def test_tokenize_items() -> None:
     assert tokenize_items("a b c") == ["a", "b", "c"]
@@ -66,9 +80,17 @@ def test_tokenize_items() -> None:
 
 
 async def test_expand_plain_items() -> None:
-    assert await expand_items("a b c") == ["a", "b", "c"]
+    assert await expand_items("a b c") == [
+        ExpandedItem("a", "a"),
+        ExpandedItem("b", "b"),
+        ExpandedItem("c", "c"),
+    ]
     # Explicit duplicate text items are preserved (useful for weighted pick)
-    assert await expand_items("a a b") == ["a", "a", "b"]
+    assert await expand_items("a a b") == [
+        ExpandedItem("a", "a"),
+        ExpandedItem("a", "a"),
+        ExpandedItem("b", "b"),
+    ]
 
 
 async def test_expand_role_mention_excludes_bots_by_default() -> None:
@@ -77,44 +99,84 @@ async def test_expand_role_mention_excludes_bots_by_default() -> None:
             111: (
                 "Players",
                 [
-                    (1, "<@1>", False),
-                    (2, "<@2>", False),
-                    (3, "<@3>", True),
+                    (1, "Alice", "<@1>", False),
+                    (2, "Bob", "<@2>", False),
+                    (3, "Bot", "<@3>", True),
                 ],
             )
         }
     )
-    assert await expand_items("<@&111>", resolver=resolver) == ["<@1>", "<@2>"]
+    assert await expand_items("<@&111>", resolver=resolver) == [
+        ExpandedItem("Alice", "<@1>"),
+        ExpandedItem("Bob", "<@2>"),
+    ]
     assert await expand_items(
         "<@&111>", resolver=resolver, include_bots=True
-    ) == ["<@1>", "<@2>", "<@3>"]
+    ) == [
+        ExpandedItem("Alice", "<@1>"),
+        ExpandedItem("Bob", "<@2>"),
+        ExpandedItem("Bot", "<@3>"),
+    ]
 
 
 async def test_expand_multiple_roles_deduplicates_members_and_mixes_text() -> None:
     resolver = FakeRoleResolver(
         roles={
-            111: ("TeamA", [(1, "<@1>", False), (2, "<@2>", False)]),
-            222: ("TeamB", [(2, "<@2>", False), (3, "<@3>", False)]),
+            111: (
+                "TeamA",
+                [(1, "Alice", "<@1>", False), (2, "Bob", "<@2>", False)],
+            ),
+            222: (
+                "TeamB",
+                [(2, "Bob", "<@2>", False), (3, "Charlie", "<@3>", False)],
+            ),
         }
     )
     expanded = await expand_items("<@&111> <@&222> Guest", resolver=resolver)
-    assert expanded == ["<@1>", "<@2>", "<@3>", "Guest"]
+    assert expanded == [
+        ExpandedItem("Alice", "<@1>"),
+        ExpandedItem("Bob", "<@2>"),
+        ExpandedItem("Charlie", "<@3>"),
+        ExpandedItem("Guest", "Guest"),
+    ]
 
 
-async def test_expand_role_by_name_and_everyone() -> None:
+async def test_expand_user_mention_role_name_and_everyone() -> None:
     resolver = FakeRoleResolver(
-        roles={111: ("TeamA", [(1, "<@1>", False), (2, "<@2>", False)])},
-        everyone=[(1, "<@1>", False), (2, "<@2>", False), (9, "<@9>", True)],
+        roles={
+            111: (
+                "TeamA",
+                [(1, "Alice", "<@1>", False), (2, "Bob", "<@2>", False)],
+            )
+        },
+        everyone=[
+            (1, "Alice", "<@1>", False),
+            (2, "Bob", "<@2>", False),
+            (9, "Bot", "<@9>", True),
+        ],
     )
-    assert await expand_items("@TeamA", resolver=resolver) == ["<@1>", "<@2>"]
-    assert await expand_items("@everyone", resolver=resolver) == ["<@1>", "<@2>"]
+    assert await expand_items("<@1> <@!2>", resolver=resolver) == [
+        ExpandedItem("Alice", "<@1>"),
+        ExpandedItem("Bob", "<@2>"),
+    ]
+    assert await expand_items("@TeamA", resolver=resolver) == [
+        ExpandedItem("Alice", "<@1>"),
+        ExpandedItem("Bob", "<@2>"),
+    ]
+    assert await expand_items("@everyone", resolver=resolver) == [
+        ExpandedItem("Alice", "<@1>"),
+        ExpandedItem("Bob", "<@2>"),
+    ]
     # Non-matching @token stays as literal text
-    assert await expand_items("@unknown a", resolver=resolver) == ["@unknown", "a"]
+    assert await expand_items("@unknown a", resolver=resolver) == [
+        ExpandedItem("@unknown", "@unknown"),
+        ExpandedItem("a", "a"),
+    ]
 
 
 async def test_expand_role_errors() -> None:
     resolver = FakeRoleResolver(
-        roles={111: ("Empty", [(9, "<@9>", True)])},
+        roles={111: ("Empty", [(9, "Bot", "<@9>", True)])},
     )
     with pytest.raises(ItemError, match="サーバー内"):
         await expand_items("<@&111>", resolver=None)
@@ -155,13 +217,18 @@ def test_format_items_output_truncation() -> None:
 
 
 def test_format_command_result() -> None:
-    out = format_command_result(["a", "b", "c"], ["b"])
+    plain = [ExpandedItem("a", "a"), ExpandedItem("b", "b"), ExpandedItem("c", "c")]
+    out = format_command_result(plain, [plain[1]])
     assert out == "選択肢: a, b, c\n結果: b"
 
-    shuffle_out = format_command_result(["a", "b", "c"], ["b", "a", "c"])
-    assert shuffle_out == "選択肢: a, b, c\n結果: b a c"
+    members = [
+        ExpandedItem("Alice", "<@1>"),
+        ExpandedItem("Bob", "<@2>"),
+    ]
+    member_out = format_command_result(members, [members[1]])
+    assert member_out == "選択肢: Alice, Bob\n結果: <@2>"
 
-    long_items = [f"item{i}" for i in range(500)]
+    long_items = [ExpandedItem(f"item{i}", f"item{i}") for i in range(500)]
     bounded = format_command_result(long_items, long_items, max_length=200)
     assert len(bounded) <= 200
     assert bounded.startswith("選択肢: ")

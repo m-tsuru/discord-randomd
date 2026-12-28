@@ -14,9 +14,10 @@ def _make_interaction(guild: object | None = None) -> SimpleNamespace:
 
 
 def _make_guild() -> SimpleNamespace:
-    alice = SimpleNamespace(id=1, mention="<@1>", bot=False)
-    bob = SimpleNamespace(id=2, mention="<@2>", bot=False)
-    bot_member = SimpleNamespace(id=3, mention="<@3>", bot=True)
+    alice = SimpleNamespace(id=1, display_name="Alice", mention="<@1>", bot=False)
+    bob = SimpleNamespace(id=2, display_name="Bob", mention="<@2>", bot=False)
+    bot_member = SimpleNamespace(id=3, display_name="Bot", mention="<@3>", bot=True)
+    members_by_id = {1: alice, 2: bob, 3: bot_member}
     role = SimpleNamespace(id=999, name="Players", members=[alice, bob, bot_member])
 
     guild = SimpleNamespace(
@@ -25,6 +26,7 @@ def _make_guild() -> SimpleNamespace:
         roles=[role],
         members=[alice, bob, bot_member],
         get_role=lambda rid: role if rid == 999 else None,
+        get_member=lambda uid: members_by_id.get(uid),
     )
     return guild
 
@@ -70,14 +72,14 @@ async def test_shuffle_slash_command_text_and_role() -> None:
         == discord.AllowedMentions.none().to_dict()
     )
 
-    # Role mention expansion
+    # Role mention expansion: choices use plain display names, result uses mentions
     guild = _make_guild()
     role_interaction = _make_interaction(guild=guild)
     await shuffle_cmd.callback(role_interaction, "<@&999>")
     guild.chunk.assert_awaited_once()
     role_msg = role_interaction.response.send_message.await_args.args[0]
     role_choices_line, role_result_line = role_msg.splitlines()
-    assert role_choices_line == "選択肢: <@1>, <@2>"
+    assert role_choices_line == "選択肢: Alice, Bob"
     assert sorted(role_result_line.removeprefix("結果: ").split()) == ["<@1>", "<@2>"]
     assert (
         role_interaction.response.send_message.await_args.kwargs["allowed_mentions"].to_dict()
@@ -97,15 +99,23 @@ async def test_pick_slash_command_text_and_role() -> None:
     assert choices_line == "選択肢: a, b, c"
     assert result_line.removeprefix("結果: ") in {"a", "b", "c"}
 
-    # Role mention expansion
+    # Role mention expansion: choices use plain display names, result uses mention
     guild = _make_guild()
     role_interaction = _make_interaction(guild=guild)
     await pick_cmd.callback(role_interaction, "<@&999>")
     role_msg = role_interaction.response.send_message.await_args.args[0]
     role_choices_line, role_result_line = role_msg.splitlines()
-    assert role_choices_line == "選択肢: <@1>, <@2>"
+    assert role_choices_line == "選択肢: Alice, Bob"
     assert role_result_line.removeprefix("結果: ") in {"<@1>", "<@2>"}
     assert (
         role_interaction.response.send_message.await_args.kwargs["allowed_mentions"].to_dict()
         == discord.AllowedMentions.none().to_dict()
     )
+
+    # Direct user mentions: choices use plain display names, result uses mention
+    user_interaction = _make_interaction(guild=guild)
+    await pick_cmd.callback(user_interaction, "<@1> <@2>")
+    user_msg = user_interaction.response.send_message.await_args.args[0]
+    user_choices_line, user_result_line = user_msg.splitlines()
+    assert user_choices_line == "選択肢: Alice, Bob"
+    assert user_result_line.removeprefix("結果: ") in {"<@1>", "<@2>"}

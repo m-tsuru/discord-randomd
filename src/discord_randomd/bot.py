@@ -29,11 +29,19 @@ class GuildRoleResolver:
             await self._guild.chunk()
 
     @staticmethod
+    def _to_resolved(member: discord.Member) -> ResolvedMember:
+        return ResolvedMember(
+            id=member.id,
+            display_name=member.display_name,
+            mention=member.mention,
+        )
+
+    @classmethod
     def _filter_members(
-        members: list[discord.Member], *, include_bots: bool
+        cls, members: list[discord.Member], *, include_bots: bool
     ) -> list[ResolvedMember]:
         return [
-            ResolvedMember(id=m.id, display=m.mention)
+            cls._to_resolved(m)
             for m in members
             if include_bots or not m.bot
         ]
@@ -67,6 +75,13 @@ class GuildRoleResolver:
         return self._filter_members(
             list(self._guild.members), include_bots=include_bots
         )
+
+    async def resolve_member_id(self, user_id: int) -> ResolvedMember | None:
+        await self._ensure_chunked()
+        member = self._guild.get_member(user_id)
+        if member is None:
+            return None
+        return self._to_resolved(member)
 
 
 def register_commands(tree: app_commands.CommandTree) -> None:

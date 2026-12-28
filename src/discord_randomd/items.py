@@ -4,10 +4,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 import random
 import re
-from typing import Protocol
+from typing import Protocol, TypeVar
 
 _ROLE_MENTION_RE = re.compile(r"^<@&(\d+)>$")
+_USER_MENTION_RE = re.compile(r"^<@!?(\d+)>$")
 _SYSTEM_RANDOM = random.SystemRandom()
+T = TypeVar("T")
 
 
 class ItemError(ValueError):
@@ -17,7 +19,14 @@ class ItemError(ValueError):
 @dataclass(frozen=True)
 class ResolvedMember:
     id: int
-    display: str
+    display_name: str
+    mention: str
+
+
+@dataclass(frozen=True)
+class ExpandedItem:
+    choice_text: str
+    result_text: str
 
 
 class RoleResolver(Protocol):
@@ -35,6 +44,9 @@ class RoleResolver(Protocol):
         self, *, include_bots: bool
     ) -> list[ResolvedMember]:
         """Return members for @everyone."""
+
+    async def resolve_member_id(self, user_id: int) -> ResolvedMember | None:
+        """Return a member for user_id, or None if not found."""
 
 
 def tokenize_items(raw: str) -> list[str]:
@@ -81,14 +93,25 @@ async def expand_items(
     resolver: RoleResolver | None = None,
     *,
     include_bots: bool = False,
-) -> list[str]:
-    """Tokenize items and expand any Discord role mentions into member displays."""
+) -> list[ExpandedItem]:
+    """Tokenize items and expand Discord mentions so choices use plain names and results use mentions."""
     tokens = tokenize_items(raw)
     if not tokens:
         raise ItemError("項目またはロールメンションを指定してください。")
 
-    expanded: list[str] = []
+    expanded: list[ExpandedItem] = []
     seen_member_ids: set[int] = set()
+
+    def _append_member(member: ResolvedMember, *, deduplicate: bool) -> None:
+        if deduplicate and member.id in seen_member_ids:
+            return
+        seen_member_ids.add(member.id)
+        expanded.append(
+            ExpandedItem(
+                choice_text=member.display_name,
+                result_text=member.mention,
+            )
+        )
 
     for token in tokens:
         role_match = _ROLE_MENTION_RE.match(token)
@@ -107,9 +130,7 @@ async def expand_items(
                     f"ロール `@{role_name}` に該当するメンバーがいません。"
                 )
             for member in members:
-                if member.id not in seen_member_ids:
-                    seen_member_ids.add(member.id)
-                    expanded.append(member.display)
+                _append_member(member, deduplicate=True)
             continue
 
         if token == "@everyone":
@@ -119,10 +140,15 @@ async def expand_items(
             if not members:
                 raise ItemError("該当するメンバーがいません。")
             for member in members:
-                if member.id not in seen_member_ids:
-                    seen_member_ids.add(member.id)
-                    expanded.append(member.display)
+                _append_member(member, deduplicate=True)
             continue
+
+        user_match = _USER_MENTION_RE.match(token)
+        if user_match is not None and resolver is not None:
+            member = await resolver.resolve_member_id(int(user_match.group(1)))
+            if member is not None:
+                _append_member(member, deduplicate=False)
+                continue
 
         if token.startswith("@") and len(token) > 1 and resolver is not None:
             resolved = await resolver.resolve_role_name(
@@ -135,21 +161,19 @@ async def expand_items(
                         f"ロール `@{role_name}` に該当するメンバーがいません。"
                     )
                 for member in members:
-                    if member.id not in seen_member_ids:
-                        seen_member_ids.add(member.id)
-                        expanded.append(member.display)
+                    _append_member(member, deduplicate=True)
                 continue
 
-        expanded.append(token)
+        expanded.append(ExpandedItem(choice_text=token, result_text=token))
 
     return expanded
 
 
 def shuffle_items(
-    items: Sequence[str],
+    items: Sequence[T],
     *,
     rng: random.Random | None = None,
-) -> list[str]:
+) -> list[T]:
     """Return a newly shuffled list of items."""
     if not items:
         raise ItemError("シャッフルする項目がありません。")
@@ -160,11 +184,11 @@ def shuffle_items(
 
 
 def pick_items(
-    items: Sequence[str],
+    items: Sequence[T],
     count: int = 1,
     *,
     rng: random.Random | None = None,
-) -> list[str]:
+) -> list[T]:
     """Pick `count` distinct items at random without replacement."""
     if not items:
         raise ItemError("選択する項目がありません。")
@@ -207,14 +231,14 @@ def format_items_output(
 
 
 def format_command_result(
-    choices: Sequence[str],
-    result: Sequence[str],
+    choices: Sequence[ExpandedItem],
+    result: Sequence[ExpandedItem],
     *,
     choice_sep: str = ", ",
     result_sep: str = " ",
     max_length: int = 1900,
 ) -> str:
-    """Format a response listing both the input choices and the result."""
+    """Format a response listing input choices (plain names) and the result (mentions)."""
     prefix_choices = "選択肢: "
     prefix_result = "\n結果: "
     overhead = len(prefix_choices) + len(prefix_result)
@@ -222,10 +246,14 @@ def format_command_result(
 
     result_budget = available // 2
     result_text = format_items_output(
-        result, sep=result_sep, max_length=result_budget
+        [item.result_text for item in result],
+        sep=result_sep,
+        max_length=result_budget,
     )
     choices_budget = available - len(result_text)
     choices_text = format_items_output(
-        choices, sep=choice_sep, max_length=choices_budget
+        [item.choice_text for item in choices],
+        sep=choice_sep,
+        max_length=choices_budget,
     )
     return f"{prefix_choices}{choices_text}{prefix_result}{result_text}"
