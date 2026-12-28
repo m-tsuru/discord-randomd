@@ -1,0 +1,191 @@
+from __future__ import annotations
+
+import logging
+
+import discord
+from discord import app_commands
+
+from discord_randomd.dice import DiceError, roll_dice
+from discord_randomd.items import (
+    ItemError,
+    ResolvedMember,
+    expand_items,
+    format_items_output,
+    pick_items,
+    shuffle_items,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class GuildRoleResolver:
+    """Resolve Discord guild roles into their member mentions."""
+
+    def __init__(self, guild: discord.Guild) -> None:
+        self._guild = guild
+
+    async def _ensure_chunked(self) -> None:
+        if not self._guild.chunked:
+            await self._guild.chunk()
+
+    @staticmethod
+    def _filter_members(
+        members: list[discord.Member], *, include_bots: bool
+    ) -> list[ResolvedMember]:
+        return [
+            ResolvedMember(id=m.id, display=m.mention)
+            for m in members
+            if include_bots or not m.bot
+        ]
+
+    async def resolve_role_id(
+        self, role_id: int, *, include_bots: bool
+    ) -> tuple[str, list[ResolvedMember]] | None:
+        await self._ensure_chunked()
+        role = self._guild.get_role(role_id)
+        if role is None:
+            return None
+        return role.name, self._filter_members(
+            list(role.members), include_bots=include_bots
+        )
+
+    async def resolve_role_name(
+        self, role_name: str, *, include_bots: bool
+    ) -> tuple[str, list[ResolvedMember]] | None:
+        await self._ensure_chunked()
+        role = discord.utils.get(self._guild.roles, name=role_name)
+        if role is None:
+            return None
+        return role.name, self._filter_members(
+            list(role.members), include_bots=include_bots
+        )
+
+    async def resolve_everyone(
+        self, *, include_bots: bool
+    ) -> list[ResolvedMember]:
+        await self._ensure_chunked()
+        return self._filter_members(
+            list(self._guild.members), include_bots=include_bots
+        )
+
+
+def register_commands(tree: app_commands.CommandTree) -> None:
+    """Register /dice, /shuffle, and /pick slash commands on the given CommandTree."""
+
+    @tree.command(name="dice", description="ダイスを振ります (例: 1d100, 2d6+3)")
+    @app_commands.describe(expression="ダイス記法 (例: 1d100, 2d6+3, d20)")
+    async def dice_command(
+        interaction: discord.Interaction,
+        expression: str,
+    ) -> None:
+        try:
+            result = roll_dice(expression)
+        except DiceError as exc:
+            await interaction.response.send_message(str(exc), ephemeral=True)
+            return
+
+        await interaction.response.send_message(
+            result.format(),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+    @tree.command(
+        name="shuffle",
+        description="項目やロールのメンバーをシャッフルします (例: a b c / @ロール)",
+    )
+    @app_commands.describe(
+        items="スペース区切りの項目またはロールメンション (例: a b c / @ロール)",
+        include_bots="ロール展開時に Bot を含めるか (デフォルト: False)",
+    )
+    async def shuffle_command(
+        interaction: discord.Interaction,
+        items: str,
+        include_bots: bool = False,
+    ) -> None:
+        resolver = (
+            GuildRoleResolver(interaction.guild)
+            if interaction.guild is not None
+            else None
+        )
+        try:
+            expanded = await expand_items(
+                items, resolver=resolver, include_bots=include_bots
+            )
+            shuffled = shuffle_items(expanded)
+        except ItemError as exc:
+            await interaction.response.send_message(str(exc), ephemeral=True)
+            return
+
+        await interaction.response.send_message(
+            format_items_output(shuffled),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+    @tree.command(
+        name="pick",
+        description="項目やロールのメンバーからランダムに選びます (例: a b c / @ロール)",
+    )
+    @app_commands.describe(
+        items="スペース区切りの項目またはロールメンション (例: a b c / @ロール)",
+        count="選ぶ個数 (デフォルト: 1)",
+        include_bots="ロール展開時に Bot を含めるか (デフォルト: False)",
+    )
+    async def pick_command(
+        interaction: discord.Interaction,
+        items: str,
+        count: app_commands.Range[int, 1, 100] = 1,
+        include_bots: bool = False,
+    ) -> None:
+        resolver = (
+            GuildRoleResolver(interaction.guild)
+            if interaction.guild is not None
+            else None
+        )
+        try:
+            expanded = await expand_items(
+                items, resolver=resolver, include_bots=include_bots
+            )
+            picked = pick_items(expanded, count=count)
+        except ItemError as exc:
+            await interaction.response.send_message(str(exc), ephemeral=True)
+            return
+
+        await interaction.response.send_message(
+            format_items_output(picked),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+
+class RandomBot(discord.Client):
+    """Discord bot providing /dice, /shuffle, and /pick slash commands."""
+
+    def __init__(self, *, guild_id: int | None = None) -> None:
+        intents = discord.Intents.default()
+        intents.members = True
+        super().__init__(intents=intents)
+        self.guild_id = guild_id
+        self.tree = app_commands.CommandTree(self)
+        register_commands(self.tree)
+
+    async def setup_hook(self) -> None:
+        if self.guild_id is not None:
+            guild = discord.Object(id=self.guild_id)
+            self.tree.copy_global_to(guild=guild)
+            synced = await self.tree.sync(guild=guild)
+            logger.info(
+                "Synced %d command(s) to guild %d: %s",
+                len(synced),
+                self.guild_id,
+                ", ".join(f"/{cmd.name}" for cmd in synced),
+            )
+        else:
+            synced = await self.tree.sync()
+            logger.info(
+                "Synced %d global command(s): %s",
+                len(synced),
+                ", ".join(f"/{cmd.name}" for cmd in synced),
+            )
+
+    async def on_ready(self) -> None:
+        assert self.user is not None
+        logger.info("Logged in as %s (ID: %d)", self.user, self.user.id)
