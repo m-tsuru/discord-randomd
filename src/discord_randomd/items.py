@@ -169,6 +169,11 @@ async def expand_items(
     return expanded
 
 
+def deduplicate_items(items: Sequence[T]) -> list[T]:
+    """Return items with duplicates removed while preserving first-seen order."""
+    return list(dict.fromkeys(items))
+
+
 def shuffle_items(
     items: Sequence[T],
     *,
@@ -190,16 +195,17 @@ def pick_items(
     rng: random.Random | None = None,
 ) -> list[T]:
     """Pick `count` distinct items at random without replacement."""
-    if not items:
+    unique_items = deduplicate_items(items)
+    if not unique_items:
         raise ItemError("選択する項目がありません。")
     if count < 1:
         raise ItemError("選ぶ個数は 1 以上で指定してください。")
-    if count > len(items):
+    if count > len(unique_items):
         raise ItemError(
-            f"項目数 ({len(items)}) より多い個数 ({count}) は選べません。"
+            f"項目数 ({len(unique_items)}) より多い個数 ({count}) は選べません。"
         )
     generator = rng if rng is not None else _SYSTEM_RANDOM
-    return generator.sample(list(items), count)
+    return generator.sample(unique_items, count)
 
 
 def format_items_output(

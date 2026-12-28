@@ -9,6 +9,7 @@ from discord_randomd.dice import DiceError, roll_dice
 from discord_randomd.items import (
     ItemError,
     ResolvedMember,
+    deduplicate_items,
     expand_items,
     format_command_result,
     pick_items,
@@ -138,17 +139,17 @@ def register_commands(tree: app_commands.CommandTree) -> None:
 
     @tree.command(
         name="pick",
-        description="項目やロールのメンバーからランダムに選びます (例: a b c / @ロール)",
+        description="項目やロールのメンバーから重複なしでランダムに選びます (例: a b c / @ロール)",
     )
     @app_commands.describe(
         items="スペース区切りの項目またはロールメンション (例: a b c / @ロール)",
-        count="選ぶ個数 (デフォルト: 1)",
+        count="選ぶ個数 (省略時は 1)",
         include_bots="ロール展開時に Bot を含めるか (デフォルト: False)",
     )
     async def pick_command(
         interaction: discord.Interaction,
         items: str,
-        count: app_commands.Range[int, 1, 100] = 1,
+        count: app_commands.Range[int, 1, None] = 1,
         include_bots: bool = False,
     ) -> None:
         resolver = (
@@ -157,8 +158,10 @@ def register_commands(tree: app_commands.CommandTree) -> None:
             else None
         )
         try:
-            expanded = await expand_items(
-                items, resolver=resolver, include_bots=include_bots
+            expanded = deduplicate_items(
+                await expand_items(
+                    items, resolver=resolver, include_bots=include_bots
+                )
             )
             picked = pick_items(expanded, count=count)
         except ItemError as exc:
@@ -166,7 +169,7 @@ def register_commands(tree: app_commands.CommandTree) -> None:
             return
 
         await interaction.response.send_message(
-            format_command_result(expanded, picked),
+            format_command_result(expanded, picked, result_sep=", "),
             allowed_mentions=discord.AllowedMentions.none(),
         )
 

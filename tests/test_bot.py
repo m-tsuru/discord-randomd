@@ -119,3 +119,19 @@ async def test_pick_slash_command_text_and_role() -> None:
     user_choices_line, user_result_line = user_msg.splitlines()
     assert user_choices_line == "選択肢: Alice, Bob"
     assert user_result_line.removeprefix("結果: ") in {"<@1>", "<@2>"}
+
+    # Pick multiple without duplicates (even when input contains duplicates)
+    multi_interaction = _make_interaction()
+    await pick_cmd.callback(multi_interaction, "a a b c", count=2)
+    multi_msg = multi_interaction.response.send_message.await_args.args[0]
+    multi_choices_line, multi_result_line = multi_msg.splitlines()
+    assert multi_choices_line == "選択肢: a, b, c"
+    picked_two = multi_result_line.removeprefix("結果: ").split(", ")
+    assert len(picked_two) == 2
+    assert len(set(picked_two)) == 2
+    assert set(picked_two).issubset({"a", "b", "c"})
+
+    # Count exceeding unique item count returns ephemeral error
+    over_interaction = _make_interaction()
+    await pick_cmd.callback(over_interaction, "a a b", count=3)
+    assert over_interaction.response.send_message.await_args.kwargs["ephemeral"] is True

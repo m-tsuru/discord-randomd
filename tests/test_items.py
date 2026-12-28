@@ -202,6 +202,12 @@ def test_shuffle_and_pick() -> None:
     assert len(picked_two) == 2
     assert len(set(picked_two)) == 2
 
+    # Duplicate input items are deduplicated so results never repeat
+    picked_dedup = pick_items(["a", "a", "b"], count=2, rng=random.Random(1))
+    assert sorted(picked_dedup) == ["a", "b"]
+
+    with pytest.raises(ItemError):
+        pick_items(["a", "a", "b"], count=3)
     with pytest.raises(ItemError):
         pick_items(items, count=4)
     with pytest.raises(ItemError):
