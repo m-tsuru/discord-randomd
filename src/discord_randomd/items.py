@@ -178,24 +178,54 @@ def pick_items(
     return generator.sample(list(items), count)
 
 
-def format_items_output(items: Sequence[str], *, max_length: int = 1900) -> str:
-    """Join items with spaces while staying safely under Discord's message length limit."""
-    joined = " ".join(items)
+def format_items_output(
+    items: Sequence[str],
+    *,
+    sep: str = " ",
+    max_length: int = 1900,
+) -> str:
+    """Join items with `sep` while staying safely under Discord's message length limit."""
+    joined = sep.join(items)
     if len(joined) <= max_length:
         return joined
 
     parts: list[str] = []
     current_len = 0
     for idx, item in enumerate(items):
-        sep_len = 1 if parts else 0
+        sep_len = len(sep) if parts else 0
         remaining = len(items) - idx
-        suffix = f" ... (他 {remaining} 件)"
+        suffix = f"{sep}... (他 {remaining} 件)"
         if current_len + sep_len + len(item) + len(suffix) > max_length:
             if not parts:
-                return item[: max_length - 3] + "..."
+                return item[: max(0, max_length - 3)] + "..."
             parts.append(f"... (他 {remaining} 件)")
             break
         parts.append(item)
         current_len += sep_len + len(item)
 
-    return " ".join(parts)
+    return sep.join(parts)
+
+
+def format_command_result(
+    choices: Sequence[str],
+    result: Sequence[str],
+    *,
+    choice_sep: str = ", ",
+    result_sep: str = " ",
+    max_length: int = 1900,
+) -> str:
+    """Format a response listing both the input choices and the result."""
+    prefix_choices = "選択肢: "
+    prefix_result = "\n結果: "
+    overhead = len(prefix_choices) + len(prefix_result)
+    available = max(20, max_length - overhead)
+
+    result_budget = available // 2
+    result_text = format_items_output(
+        result, sep=result_sep, max_length=result_budget
+    )
+    choices_budget = available - len(result_text)
+    choices_text = format_items_output(
+        choices, sep=choice_sep, max_length=choices_budget
+    )
+    return f"{prefix_choices}{choices_text}{prefix_result}{result_text}"

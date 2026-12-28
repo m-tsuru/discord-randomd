@@ -61,7 +61,10 @@ async def test_shuffle_slash_command_text_and_role() -> None:
     interaction = _make_interaction()
     await shuffle_cmd.callback(interaction, "a b c")
     msg = interaction.response.send_message.await_args.args[0]
-    assert sorted(msg.split()) == ["a", "b", "c"]
+    choices_line, result_line = msg.splitlines()
+    assert choices_line == "選択肢: a, b, c"
+    assert result_line.startswith("結果: ")
+    assert sorted(result_line.removeprefix("結果: ").split()) == ["a", "b", "c"]
     assert (
         interaction.response.send_message.await_args.kwargs["allowed_mentions"].to_dict()
         == discord.AllowedMentions.none().to_dict()
@@ -73,7 +76,9 @@ async def test_shuffle_slash_command_text_and_role() -> None:
     await shuffle_cmd.callback(role_interaction, "<@&999>")
     guild.chunk.assert_awaited_once()
     role_msg = role_interaction.response.send_message.await_args.args[0]
-    assert sorted(role_msg.split()) == ["<@1>", "<@2>"]
+    role_choices_line, role_result_line = role_msg.splitlines()
+    assert role_choices_line == "選択肢: <@1>, <@2>"
+    assert sorted(role_result_line.removeprefix("結果: ").split()) == ["<@1>", "<@2>"]
     assert (
         role_interaction.response.send_message.await_args.kwargs["allowed_mentions"].to_dict()
         == discord.AllowedMentions.none().to_dict()
@@ -87,15 +92,19 @@ async def test_pick_slash_command_text_and_role() -> None:
     # Plain items
     interaction = _make_interaction()
     await pick_cmd.callback(interaction, "a b c")
-    picked = interaction.response.send_message.await_args.args[0]
-    assert picked in {"a", "b", "c"}
+    msg = interaction.response.send_message.await_args.args[0]
+    choices_line, result_line = msg.splitlines()
+    assert choices_line == "選択肢: a, b, c"
+    assert result_line.removeprefix("結果: ") in {"a", "b", "c"}
 
     # Role mention expansion
     guild = _make_guild()
     role_interaction = _make_interaction(guild=guild)
     await pick_cmd.callback(role_interaction, "<@&999>")
-    picked_member = role_interaction.response.send_message.await_args.args[0]
-    assert picked_member in {"<@1>", "<@2>"}
+    role_msg = role_interaction.response.send_message.await_args.args[0]
+    role_choices_line, role_result_line = role_msg.splitlines()
+    assert role_choices_line == "選択肢: <@1>, <@2>"
+    assert role_result_line.removeprefix("結果: ") in {"<@1>", "<@2>"}
     assert (
         role_interaction.response.send_message.await_args.kwargs["allowed_mentions"].to_dict()
         == discord.AllowedMentions.none().to_dict()

@@ -10,7 +10,7 @@ from discord_randomd.items import (
     ItemError,
     ResolvedMember,
     expand_items,
-    format_items_output,
+    format_command_result,
     pick_items,
     shuffle_items,
 )
@@ -117,7 +117,7 @@ def register_commands(tree: app_commands.CommandTree) -> None:
             return
 
         await interaction.response.send_message(
-            format_items_output(shuffled),
+            format_command_result(expanded, shuffled),
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
@@ -151,7 +151,7 @@ def register_commands(tree: app_commands.CommandTree) -> None:
             return
 
         await interaction.response.send_message(
-            format_items_output(picked),
+            format_command_result(expanded, picked),
             allowed_mentions=discord.AllowedMentions.none(),
         )
 

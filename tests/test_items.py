@@ -8,6 +8,7 @@ from discord_randomd.items import (
     ItemError,
     ResolvedMember,
     expand_items,
+    format_command_result,
     format_items_output,
     pick_items,
     shuffle_items,
@@ -151,3 +152,17 @@ def test_format_items_output_truncation() -> None:
     out = format_items_output(long_items, max_length=100)
     assert len(out) <= 100
     assert "... (他 " in out
+
+
+def test_format_command_result() -> None:
+    out = format_command_result(["a", "b", "c"], ["b"])
+    assert out == "選択肢: a, b, c\n結果: b"
+
+    shuffle_out = format_command_result(["a", "b", "c"], ["b", "a", "c"])
+    assert shuffle_out == "選択肢: a, b, c\n結果: b a c"
+
+    long_items = [f"item{i}" for i in range(500)]
+    bounded = format_command_result(long_items, long_items, max_length=200)
+    assert len(bounded) <= 200
+    assert bounded.startswith("選択肢: ")
+    assert "\n結果: " in bounded
