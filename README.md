@@ -35,6 +35,17 @@ export DISCORD_TOKEN="your-bot-token"
 uv run discord-randomd
 ```
 
+### 3. Docker / Docker Compose でバックグラウンド実行する
+
+```bash
+cp .env.example .env
+# .env を編集して DISCORD_TOKEN を設定
+
+docker compose up -d --build
+# ログ確認
+docker compose logs -f
+```
+
 ## テスト
 
 ```bash

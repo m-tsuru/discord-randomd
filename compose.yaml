@@ -1,0 +1,13 @@
+services:
+  discord-randomd:
+    build: .
+    image: discord-randomd:latest
+    restart: unless-stopped
+    init: true
+    env_file:
+      - .env
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
